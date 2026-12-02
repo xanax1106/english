@@ -3890,6 +3890,23 @@ function unitPools(){
     out.push({label:(k?"下一單元・":"本單元・")+TOPICS[u].name, name:TOPICS[u].name, lessons:arts.map(a=>a.zhT), words:seededShuffle(wordsOfSents(arts.flatMap(a=>a.sents)),todayKey()+u)}); }
   return out;
 }
+// 「再背一組」專用：每按一次都重新隨機挑約 10 張，不受今天已背量影響
+// 新字（收藏→本單元→下一單元→其他，各池隨機打散）優先；不足時從所有學過、今天還沒背過的字隨機補（偏向較早到期）
+function extraSet(n=10){
+  const vs=state.vocab, t=todayKey(), by=VBY(), rnd="x"+Date.now()+Math.random();
+  const seenToday=id=>vs[id]&&vs[id].t&&todayKey(new Date(vs[id].t))===t;
+  const src=new Map(), out=[];
+  const take=(arr,lab)=>{ for(const v0 of seededShuffle(arr,rnd+lab)){ if(out.length>=n) return; const v=by[v0.id]||v0; if(!v||vs[v.id]||src.has(v.id)) continue; src.set(v.id,lab); out.push(v); } };
+  take(favWordIds().map(id=>by[id]).filter(Boolean),"收藏");
+  unitPools().forEach(p=>take(p.words,p.label));
+  take(allVocab(),"其他單字");
+  if(out.length<n){
+    const learned=allVocab().filter(v=>vs[v.id]&&!src.has(v.id));
+    const notToday=learned.filter(v=>!seenToday(v.id)).sort((a,b)=>vs[a.id].d<vs[b.id].d?-1:1).slice(0,60);
+    for(const v of seededShuffle(notToday.length?notToday:learned,rnd+"rev")){ if(out.length>=n) break; src.set(v.id,"複習"); out.push(v); }
+  }
+  vSrcMap=src; return seededShuffle(out,rnd);
+}
 function upcomingArts(){ const out=[]; for(const n of allNodes()){ if(n.type!=="art"||n.done) continue; const a=ARTS.find(x=>x.id===n.key); if(a) out.push(a); if(out.length>=6) break; } return out; }
 function recentArts(days=3){ const lim=addDays(-days); return Object.entries(state.lessonLog||{}).filter(([k,d])=>d>=lim).sort((a,b)=>a[1]<b[1]?1:-1).map(([k])=>ARTS.find(x=>x.id===k)).filter(Boolean); }
 function vocabStatus(extraSec=0){
@@ -3923,12 +3940,9 @@ function openWordCard(id,ids){
 function openWordDetail(id){ openWordCard(id,[id]); }
 function startVocab(list,mode,pos){ vOk.clear(); vSnap.clear(); vFrom="vocab";
   if(!list){
-    let st=vocabStatus();
-    // 使用者要求：隨時都可以點。今天的量背完後，再安排一組約 10 分鐘
-    if(!st.due.length&&!st.fresh.length) st=vocabStatus(600);
-    list=seededShuffle([...st.due, ...st.fresh],"mix"+todayKey()+":"+(st.done||0));
-    // 本單元與其他字都背過了：改複習本單元最久沒複習的字
-    if(!list.length){ const vs=state.vocab, by=VBY(); list=unitPools().flatMap(p=>p.words).map(v=>by[v.id]||v).filter(v=>vs[v.id]).sort((a,b)=>vs[a.id].d<vs[b.id].d?-1:1).slice(0,15); }
+    const st=vocabStatus();
+    if(st.due.length||st.fresh.length) list=seededShuffle([...st.due, ...st.fresh],"mix"+todayKey()+":"+(st.done||0));
+    else list=extraSet(10);   // 使用者回報「再背一組」一直出現前面幾個字：改為每次重新隨機挑選
     mode="daily"; vSrcSess=new Map(vSrcMap); }   // 新字與複習字交錯出現
   if(!list.length){ toast("今天的單字都完成了！"); return; }
   vq=list; vMode=mode; vpos=Math.max(0,Math.min(pos||0,list.length-1)); vRequeued=new Set();
@@ -4002,7 +4016,7 @@ async function vmicFinish(){
 function renderFlash(quiet){
   vmicReset(); ["fMicRes","fExMicRes"].forEach(i=>{ $(i).textContent=""; $(i).className="vmicres"; }); $("fWord").classList.remove("ok"); $("fEx").classList.remove("ok");
   const v=vq[vpos], r=state.vocab[v.id], x=VOCAB_EXT[v.id]||{exZh:v.exZh||"",exp:v.exp||"",syn:v.syn||[]};
-  $("fTag").textContent = vMode==="browse" ? (isMine(v.id)?"我的單字":"查字庫") : vMode==="saved" ? "收藏複習" : r ? "複習" : (vMode==="daily"&&vSrcSess.get(v.id)?"新字・"+vSrcSess.get(v.id):isCustomId(v.id)?"新字・自訂":v.ph?"新片語":"新單字");
+  $("fTag").textContent = vMode==="browse" ? (isMine(v.id)?"我的單字":"查字庫") : vMode==="saved" ? "收藏複習" : r ? "複習" : (vMode==="daily"&&vSrcSess.get(v.id)==="複習"?"再背一組・複習":vMode==="daily"&&vSrcSess.get(v.id)?"新字・"+vSrcSess.get(v.id):isCustomId(v.id)?"新字・自訂":v.ph?"新片語":"新單字");
   $("fProg").textContent=(vpos+1)+" / "+vq.length;
   $("fWord").textContent=v.w; $("btnFPrev").disabled=vpos<=0;
   // 發音拆解預設收合：一行音節＋KK，按「拆解 ▾」才展開完整說明
